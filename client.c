@@ -1,3 +1,15 @@
+/* ************************************************************************** */
+/*                                                                            */
+/*                                                        :::      ::::::::   */
+/*   client.c                                           :+:      :+:    :+:   */
+/*                                                    +:+ +:+         +:+     */
+/*   By: mgumberi <mgumberi@student.42.fr>          +#+  +:+       +#+        */
+/*                                                +#+#+#+#+#+   +#+           */
+/*   Created: 2026/05/09 14:50:00 by mgumberi          #+#    #+#             */
+/*   Updated: 2026/05/09 14:50:00 by mgumberi         ###   ########.fr       */
+/*                                                                            */
+/* ************************************************************************** */
+
 #include "minitalk.h"
 
 static volatile sig_atomic_t	g_ack = 0;
@@ -43,11 +55,20 @@ static void	send_char(int pid, char c)
 	}
 }
 
+static void	setup_signals(void)
+{
+	t_sigaction	sa;
+
+	sa.sa_handler = ack_handler;
+	sa.sa_flags = 0;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR1, &sa, NULL);
+}
+
 int	main(int argc, char *argv[])
 {
-	int			pid;
-	int			i;
-	t_sigaction	sa;
+	int	pid;
+	int	i;
 
 	if (argc != 3)
 	{
@@ -60,16 +81,10 @@ int	main(int argc, char *argv[])
 		write(2, "Invalid PID\n", 12);
 		return (1);
 	}
-	sa.sa_handler = ack_handler;
-	sa.sa_flags = 0;
-	sigemptyset(&sa.sa_mask);
-	sigaction(SIGUSR1, &sa, NULL);
+	setup_signals();
 	i = 0;
 	while (argv[2][i])
-	{
-		send_char(pid, argv[2][i]);
-		i++;
-	}
+		send_char(pid, argv[2][i++]);
 	send_char(pid, '\0');
 	return (0);
 }

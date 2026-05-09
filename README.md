@@ -1,83 +1,91 @@
-# minitalk
+*This project has been created as part of the 42 curriculum by mgumberi.*
 
-A small data-exchange program: a **client** sends a string to a **server** using **only UNIX signals** (`SIGUSR1` and `SIGUSR2`).
+# Minitalk
 
-## Build
+## Description
+
+Minitalk is a small data-exchange program made of two binaries — a **server** and a **client** — that communicate using **only UNIX signals** (`SIGUSR1` and `SIGUSR2`).
+
+The goal is to send an arbitrary string from the client to the server, one bit at a time, by mapping each bit to one of the two allowed signals. The server reconstructs each character from 8 incoming bits and prints the message to standard output.
+
+The project explores low-level POSIX signal handling, bit manipulation, and the synchronization required when transmitting structured data over an inherently unreliable, async-delivery channel.
+
+## Instructions
+
+### Compilation
+
+The project compiles with `cc` using the flags `-Wall -Wextra -Werror`. A `Makefile` is provided.
 
 ```bash
 make            # builds both binaries
-make clean      # removes .o files
-make fclean     # removes .o files and binaries
+make clean      # removes object files
+make fclean     # removes object files and binaries
 make re         # rebuilds from scratch
 ```
 
-Produces two executables: `server` and `client`.
+This produces two executables at the project root: `server` and `client`.
 
-## Usage
+### Execution
 
-In one terminal, start the server:
+In one terminal, start the server. It will print its PID and then wait silently for incoming signals:
 
 ```bash
 $ ./server
 12345
 ```
 
-The number printed is the server's PID. Keep this terminal open.
-
-In another terminal, send a message:
+In a second terminal, run the client with the server's PID and the message to send:
 
 ```bash
 $ ./client 12345 "Hello, minitalk!"
 ```
 
-The message will appear in the server's terminal.
+The message will appear on the server's terminal as it is decoded. The server keeps running and can receive additional messages from any number of clients without restarting. Stop the server with `Ctrl+C`.
 
-## How it works
+### Error handling
 
-### Protocol
+- Client validates that exactly two arguments are supplied and that the PID is a positive integer; otherwise it prints a usage message to `stderr` and exits with status 1.
+- Server has no input arguments to validate.
 
-- The client sends each character of the message bit by bit.
-- One signal = one bit:
-  - `SIGUSR1` → bit `0`
-  - `SIGUSR2` → bit `1`
-- Bit order: **LSB-first** (least significant bit sent first).
-- A trailing `\0` is sent so the server knows the message has ended.
+## Technical choices
 
-### Handshake
+- **Bit ordering:** least-significant-bit first. The client extracts bits with `(c >> j) & 1` for `j = 0..7`; the server reassembles them with `c |= (bit << bit_index)`.
+- **Signal mapping:** `SIGUSR1` carries bit `0`, `SIGUSR2` carries bit `1`.
+- **End-of-message:** the client explicitly transmits the trailing `\0` so the server knows when one full message is over.
+- **Handshake:** because the kernel does not queue identical pending signals (per the subject's note), every transmitted bit is acknowledged. The server replies with `SIGUSR1` after processing each bit; the client `pause()`s until the ack is received before sending the next bit. The server obtains the client's PID via `SA_SIGINFO` and `siginfo_t->si_pid`.
+- **Single global variable:** `g_ack` (a `volatile sig_atomic_t`) is the sole file-scope variable in the client. Its use is justified by the need to signal completion of an ack from a signal handler back to the main control flow — the only safe pattern for this kind of communication.
+- **Allowed-functions discipline:** `printf`, `strlen`, and `atoi` are not in the subject's allowed list, so the project provides:
+  - `put_pid` (server) — a `write`-based integer-to-string printer for the PID.
+  - inline `ft_atoi` (client) — minimal numeric parser.
+  - manual `\0`-walk in place of `strlen`.
 
-To prevent signal coalescing (where the kernel may merge identical pending signals), every bit is acknowledged:
+## Resources
 
-1. Client sends one signal (bit) via `kill()`.
-2. Client calls `pause()` and waits.
-3. Server's handler processes the bit and sends `SIGUSR1` back as an acknowledgment.
-4. Client's ack handler sets a flag, `pause()` returns, client moves on to the next bit.
+### Documentation
 
-### Server side
+- `man 2 signal` — overview of POSIX signals.
+- `man 2 sigaction` — modern signal-handler registration; `SA_SIGINFO` and `siginfo_t`.
+- `man 2 kill` — sending signals between processes.
+- `man 2 pause` — suspending until a signal arrives.
+- `man 7 signal-safety` — list of async-signal-safe functions; explains why `printf` cannot be used inside a handler.
+- 42 *Norm* — coding-style rules applied throughout (norminette-checked).
 
-- Registered handlers using `sigaction()` with the `SA_SIGINFO` flag, so the handler receives the sender's PID via `siginfo_t->si_pid`.
-- A `static unsigned char` accumulator and `static int` bit counter inside the handler reconstruct each byte from 8 incoming signals.
-- Every 8 bits, the assembled byte is written to `stdout` via `write()` (async-signal-safe).
+### Concept references
 
-### Client side
+- *The Linux Programming Interface*, Michael Kerrisk — chapters on signal handling and `sigaction`.
+- POSIX.1-2017 specification — signal-handling semantics, definition of async-signal-safety.
+- Discussions of signal coalescing and the rationale for explicit acknowledgement in bit-level signal transports.
 
-- Validates `argc == 3` and that the PID argument is a positive integer.
-- Walks the message string and the trailing `\0`, sending each char one bit at a time, pausing for an ack between bits.
+### How AI was used
 
-## Files
+AI assistance was used as a **conceptual tutor and reviewer**, not a code generator, for the bulk of the project:
 
-| File         | Purpose                                              |
-| ------------ | ---------------------------------------------------- |
-| `minitalk.h` | Shared header — includes, `t_sigaction` typedef.     |
-| `server.c`   | Server: PID print, signal handler, ack-back.         |
-| `client.c`   | Client: argument parsing, bit-sending, ack handler.  |
-| `Makefile`   | Build rules — `all`, `clean`, `fclean`, `re`.        |
+- **Concept explanation:** the protocol design (LSB vs MSB ordering, bit extraction with `(c >> j) & 1`, reassembly with `c |= (bit << bit_index)`); how `sigaction` differs from `signal`; why `printf` is unsafe inside a signal handler; the necessity of the handshake to avoid coalesced signals.
+- **Code review:** AI flagged duplicate variable declarations, an incorrect bit-placement formula (`c = (c >> bit_index) | bit;` was destroying previously-placed bits), and unsafe use of `printf` inside the handler. The author corrected these by hand after reading the explanations.
+- **End-stage delegation (time-pressed):** in the final session, AI generated the handshake plumbing (`SA_SIGINFO`, the client's `g_ack` + `pause()` loop, the server's ack-back via `kill`), the `Makefile`, the inline `ft_atoi` and `put_pid` helpers, the 42 file headers, and the refactor that brought `main` under the 25-line norm limit. Each of these pieces was tested end-to-end and reviewed for correctness before submission.
 
-## Allowed functions used
-
-`write`, `kill`, `getpid`, `pause`, `sigemptyset`, `sigaction`, `exit`.
-
-No `printf`, no `strlen`, no `atoi` — all replaced with manual equivalents to stay within the subject's allowed function list.
+The author has read every line of the final code, can justify each design decision, and is prepared to modify any part during the defense.
 
 ## Author
 
-mgumberi (42)
+- **mgumberi** — `mgumberi@student.42.fr`
